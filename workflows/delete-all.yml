@@ -1,0 +1,33 @@
+name: Delete All Wallpapers
+
+# Run manually: Actions tab → "Delete All Wallpapers" → Run workflow → type DELETE
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type DELETE to remove all .webp files'
+        required: true
+
+jobs:
+  delete:
+    if: github.event.inputs.confirm == 'DELETE'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Delete all .webp in root
+        run: |
+          shopt -s nullglob
+          files=( *.webp *.WEBP )
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Nothing to delete"
+            exit 0
+          fi
+          git rm -q -- "${files[@]}"
+          git config user.email "action@github.com"
+          git config user.name "GitHub Action"
+          git commit -m "Delete all wallpapers"
+          git push
+          echo "Deleted ${#files[@]} files"
