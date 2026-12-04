@@ -1,10 +1,22 @@
 name: Rename Images
+
 on:
   push:
+    branches: [main]
     paths:
       - '**.webp'
+      - '**.WEBP'
       - '**.jpg'
+      - '**.JPG'
+      - '**.jpeg'
+      - '**.JPEG'
       - '**.png'
+      - '**.PNG'
+
+# If you push twice quickly, the second run waits for the first (no number clashes)
+concurrency:
+  group: rename-images
+  cancel-in-progress: false
 
 jobs:
   rename:
@@ -16,30 +28,69 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Rename to next number
+      - name: Convert jpg/png to webp
         run: |
-          get_next() {
-            n=1
-            while [ -f "${n}.webp" ] || echo "$used" | grep -q "^$n$"; do
-              n=$((n + 1))
-            done
-            used="$used"$'\n'"$n"
-            echo $n
-          }
-          
-          used=""
-          
+          shopt -s nullglob nocaseglob
+          files=( *.jpg *.jpeg *.png )
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No jpg/png to convert"
+            exit 0
+          fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq webp
+          for f in "${files[@]}"; do
+            out="${f%.*}.webp"
+            [ -e "$out" ] && out="${f%.*}_$RANDOM.webp"
+            cwebp -quiet -q 85 "$f" -o "$out"
+            rm "$f"
+            echo "Converted: $f -> $out"
+          done
+
+      - name: Rename new images to next number
+        run: |
+          shopt -s nullglob
+
+          # Highest existing number (new images always go on top, never into gaps)
+          max=0
           for f in *.webp; do
-            if [[ "$f" != [0-9]*.webp ]]; then
-              next=$(get_next)
-              git mv "$f" "${next}.webp"
+            if [[ "$f" =~ ^[0-9]+\.webp$ ]]; then
+              n=$((10#${f%.webp}))
+              (( n > max )) && max=$n
             fi
           done
+          echo "Current highest: $max"
+
+          # Every non-numbered .webp gets the next number (alphabetical order)
+          for f in *.webp *.WEBP; do
+            if [[ ! "$f" =~ ^[0-9]+\.webp$ ]]; then
+              max=$((max + 1))
+              mv "$f" "${max}.webp"
+              echo "Renamed: $f -> ${max}.webp"
+            fi
+          done
+          echo "New highest: $max"
 
       - name: Commit
         run: |
           git config --global user.email "action@github.com"
           git config --global user.name "GitHub Action"
-          git add .
-          git commit -m "Auto renamed" || exit 0
+          git add -A
+          git commit -m "Auto renamed images" || { echo "Nothing to commit"; exit 0; }
           git push
+
+      - name: Purge jsDelivr cache for new/changed images
+        run: |
+          before="${{ github.event.before }}"
+          if [[ "$before" =~ ^0+$ ]] || ! git cat-file -e "$before" 2>/dev/null; then
+            echo "First push - nothing cached yet, skipping purge"
+            exit 0
+          fi
+          changed=$(git diff --name-only --diff-filter=AMR "$before" HEAD -- '*.webp' | grep -E '^[0-9]+\.webp$' || true)
+          if [ -z "$changed" ]; then
+            echo "No images to purge"
+            exit 0
+          fi
+          for f in $changed; do
+            url="https://purge.jsdelivr.net/gh/${{ github.repository }}@main/$f"
+            status=$(curl -s -o /dev/null -w "%{http_code}" "$url")
+            echo "Purge $f -> $status"
+          done
