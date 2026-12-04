@@ -12,6 +12,8 @@ on:
       - '**.JPEG'
       - '**.png'
       - '**.PNG'
+  # Lets you run it by hand: Actions tab → Rename Images → Run workflow
+  workflow_dispatch:
 
 # If you push twice quickly, the second run waits for the first (no number clashes)
 concurrency:
@@ -69,19 +71,30 @@ jobs:
           done
           echo "New highest: $max"
 
+      - name: Write wallpaper list (config/wallpapers.json)
+        run: |
+          mkdir -p config
+          nums=$(find . -maxdepth 1 -type f -name '*.webp' -printf '%f\n' \
+            | grep -E '^[1-9][0-9]*\.webp$' \
+            | sed 's/\.webp$//' \
+            | sort -rn \
+            | paste -sd, - || true)
+          printf '{ "wallpapers": [%s] }\n' "$nums" > config/wallpapers.json
+          echo "List:"; cat config/wallpapers.json
+
       - name: Commit
         run: |
           git config --global user.email "action@github.com"
           git config --global user.name "GitHub Action"
           git add -A
-          git commit -m "Auto renamed images" || { echo "Nothing to commit"; exit 0; }
+          git commit -m "Auto renamed images + updated list" || { echo "Nothing to commit"; exit 0; }
           git push
 
       - name: Purge jsDelivr cache for new/changed images
         run: |
           before="${{ github.event.before }}"
-          if [[ "$before" =~ ^0+$ ]] || ! git cat-file -e "$before" 2>/dev/null; then
-            echo "First push - nothing cached yet, skipping purge"
+          if [ -z "$before" ] || [[ "$before" =~ ^0+$ ]] || ! git cat-file -e "$before" 2>/dev/null; then
+            echo "No previous commit to compare - skipping purge"
             exit 0
           fi
           changed=$(git diff --name-only --diff-filter=AMR "$before" HEAD -- '*.webp' | grep -E '^[0-9]+\.webp$' || true)
